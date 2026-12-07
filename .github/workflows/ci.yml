@@ -14,6 +14,18 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install --upgrade pip
       - run: python -m pip install -r backend/requirements.txt
+
+      - name: Download YuNet test artifact
+        shell: bash
+        run: |
+          mkdir -p backend/artifacts
+
+          curl -L --fail --retry 3 \
+            -o backend/artifacts/face_detection_yunet_2023mar.onnx \
+            https://huggingface.co/opencv/opencv_zoo/resolve/d4938dfc9d4ec5d098bfa33e98b3f3345a236586/models/face_detection_yunet/face_detection_yunet_2023mar.onnx
+
+          echo "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4  backend/artifacts/face_detection_yunet_2023mar.onnx" | sha256sum --check
+
       - run: python -m pytest backend/tests -q
 
   frontend:
