@@ -1,0 +1,32 @@
+[
+  {
+    "epoch": 1,
+    "stage": "classifier_head",
+    "train_loss": 0.5755125472420141,
+    "validation_loss": 0.5877906734293158
+  },
+  {
+    "epoch": 2,
+    "stage": "classifier_head",
+    "train_loss": 0.342485321195502,
+    "validation_loss": 0.5317979256312052
+  },
+  {
+    "epoch": 3,
+    "stage": "classifier_head",
+    "train_loss": 0.5188993097920167,
+    "validation_loss": 0.6116565285306989
+  },
+  {
+    "epoch": 4,
+    "stage": "fine_tune",
+    "train_loss": 0.42996618779082046,
+    "validation_loss": 0.615834200924093
+  },
+  {
+    "epoch": 5,
+    "stage": "fine_tune",
+    "train_loss": 0.43754983732574865,
+    "validation_loss": 0.618559662139777
+  }
+]

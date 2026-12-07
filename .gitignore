@@ -1,0 +1,177 @@
+# Local environment files. Keep placeholder templates available for contributors.
+.env
+.env.*
+!.env.example
+!**/.env.example
+!.env.*.example
+!**/.env.*.example
+
+
+# Credentials and private keys
+secrets.*
+credentials.*
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Python environments, bytecode, test and tool caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.tsbuildinfo
+
+# Local data, uploads, extracted frames, crops and generated artifacts
+/data/
+datasets/
+/backend/storage/
+/backend/artifacts/
+**/prepared-*/
+**/frames/
+**/face_crops/
+**/face-crops/
+**/crops/
+**/tmp/
+**/temp/
+**/private_data/
+**/private-data/
+**/reports/
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.webm
+*.mpeg
+*.mpg
+*.m4v
+*.wmv
+*.flv
+*.3gp
+*.mts
+*.m2ts
+
+# Private/local manifests and generated dataset reports
+*manifest*.csv
+*manifest*.json
+*manifest*.jsonl
+*manifest*.tsv
+*manifest*.parquet
+*mapping*.csv
+*mapping*.json
+*mapping*.tsv
+sources.csv
+source_manifest.csv
+invalid_samples.csv
+summary.json
+validation.json
+evaluation*.json
+metrics*.json
+report*.json
+training_log*.jsonl
+*.parquet
+
+# Local databases and logs
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.log
+
+# Model checkpoints and serialized weights
+*.pt
+*.pth
+*.onnx
+*.safetensors
+*.ckpt
+*.h5
+*.hdf5
+*.pkl
+*.pickle
+*.bin
+*.model
+*.weights
+*.gguf
+
+# Node build/install output
+frontend/node_modules/
+frontend/dist/
+node_modules/
+dist/
+build/
+
+# Additional local development exclusions
+.venv311/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Temporary integration test data
+backend/storage.integration/
+
+# Coverage and frontend tooling
+coverage/
+.nyc_output/
+
+# Dataset-specific manifests
+metadata/
+
+# Training checkpoints and model outputs
+models/**/*.pt
+models/**/*.pth
+models/**/*.onnx
+models/**/*.safetensors
+models/**/*.ckpt
+models/**/*.h5
+models/**/*.hdf5
+
+# Per-video evaluation data
+models/**/per_video_predictions.csv
+
+# Generated evaluation outputs
+outputs/
+
+# Keep selected model evaluation documentation
+!models/**/*.json
+!models/**/backend_compatibility.json
+!models/**/checkpoint_sha256.txt
+
+# Keep backend inference artifacts excluded until licenses are verified
+/backend/artifacts/
+
+# Database files and backups
+*.db
+*.db-*
+*.bak
+*.sqlite
+*.sqlite3
+
+# Per-video evaluation records
+**/test_metrics.json
+**/validation_metrics.json
+**/per_video_predictions.csv
+
+# Database files and backups
+*.db
+*.db-*
+*.bak
+*.sqlite
+*.sqlite3
+
+# Individual evaluation predictions
+**/evaluation_report.json
+**/test_metrics.json
+**/validation_metrics.json
+**/per_video_predictions.csv
+
+# Generated TypeScript configuration outputs
+frontend/vite.config.js
+frontend/vite.config.d.ts

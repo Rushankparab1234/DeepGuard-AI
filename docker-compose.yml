@@ -1,0 +1,26 @@
+version: "3.9"
+services:
+  api:
+    build: .
+    command: uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    environment:
+      DEEPGUARD_DATABASE_URL: sqlite:///./data/deepguard.db
+      DEEPGUARD_STORAGE_DIR: /app/backend/storage
+      DEEPGUARD_ARTIFACT_DIR: /app/backend/artifacts
+      DEEPGUARD_SECRET_KEY: ${DEEPGUARD_SECRET_KEY:?Set DEEPGUARD_SECRET_KEY before starting the backend}
+      DEEPGUARD_CORS_ORIGINS: ${DEEPGUARD_CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+    volumes:
+      - deepguard-storage:/app/backend/storage
+      - deepguard-db:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  deepguard-storage:
+  deepguard-db:

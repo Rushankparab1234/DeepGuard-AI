@@ -1,0 +1,24 @@
+{
+  "strict_state_dict_load": true,
+  "architecture": "mobilenet_v3_small",
+  "class_mapping": {
+    "authentic": 0,
+    "manipulated": 1
+  },
+  "input_size": [
+    224,
+    224
+  ],
+  "normalization": {
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ]
+  }
+}
