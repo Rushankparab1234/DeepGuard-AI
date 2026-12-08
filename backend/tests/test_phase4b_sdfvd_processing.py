@@ -1,5 +1,4 @@
 import csv
-import shutil
 from pathlib import Path
 
 import cv2
@@ -13,8 +12,7 @@ from scripts.process_sdfvd_yunet_dataset import (
     validate_manifest,
 )
 
-
-YUNET_MODEL = r"C:\DeepGuard-Datasets\SDFVD\models\yunet\face_detection_yunet_2023mar.onnx"
+pytestmark = pytest.mark.integration
 
 
 def _write_manifest(path: Path, rows: list[dict]) -> None:
@@ -134,7 +132,7 @@ def test_invalid_label_is_rejected(tmp_path):
         validate_manifest(manifest, video_root)
 
 
-def test_existing_output_is_not_overwritten(tmp_path):
+def test_existing_output_is_not_overwritten(tmp_path, yunet_model_path):
     output = tmp_path / "phase4b"
     output.mkdir()
     (output / "readiness_report.json").write_text("existing", encoding="utf-8")
@@ -143,7 +141,7 @@ def test_existing_output_is_not_overwritten(tmp_path):
         process_dataset(
             manifest_path=tmp_path / "missing.csv",
             video_root=tmp_path / "videos",
-            model_path=Path(YUNET_MODEL),
+            model_path=yunet_model_path,
             output_dir=output,
             interval_seconds=2.0,
             max_frames_per_video=30,
@@ -154,7 +152,7 @@ def test_existing_output_is_not_overwritten(tmp_path):
         )
 
 
-def test_corrupt_video_is_recorded_in_isolated_full_shape_dataset(tmp_path):
+def test_corrupt_video_is_recorded_in_isolated_full_shape_dataset(tmp_path, yunet_model_path):
     manifest = tmp_path / "manifest.csv"
     video_root = tmp_path / "videos"
     video_root.mkdir()
@@ -170,7 +168,7 @@ def test_corrupt_video_is_recorded_in_isolated_full_shape_dataset(tmp_path):
     report = process_dataset(
         manifest_path=manifest,
         video_root=video_root,
-        model_path=Path(YUNET_MODEL),
+        model_path=yunet_model_path,
         output_dir=output,
         interval_seconds=2.0,
         max_frames_per_video=2,
@@ -188,9 +186,9 @@ def test_corrupt_video_is_recorded_in_isolated_full_shape_dataset(tmp_path):
     assert (output / "face_crop_manifest.csv").is_file()
 
 
-def test_no_face_synthetic_video_is_recorded(tmp_path):
+def test_no_face_synthetic_video_is_recorded(tmp_path, yunet_model_path):
     model = tmp_path / "yunet.onnx"
-    shutil.copy(YUNET_MODEL, model)
+    model.write_bytes(yunet_model_path.read_bytes())
 
     manifest = tmp_path / "manifest.csv"
     video_root = tmp_path / "videos"

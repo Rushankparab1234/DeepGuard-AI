@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parents[1]
+DEFAULT_YUNET_MODEL_PATH = BASE_DIR / "artifacts" / "face_detection_yunet_2023mar.onnx"
 
 
 class Settings:
@@ -17,7 +18,7 @@ class Settings:
     yunet_model_path = Path(
         os.getenv(
             "DEEPGUARD_YUNET_MODEL_PATH",
-            artifact_dir / "face_detection_yunet_2023mar.onnx",
+            artifact_dir / DEFAULT_YUNET_MODEL_PATH.name,
         )
     )
     yunet_model_sha256 = os.getenv(

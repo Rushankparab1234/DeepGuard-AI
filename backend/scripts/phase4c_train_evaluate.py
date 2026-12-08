@@ -52,6 +52,9 @@ def validate_phase4b_manifest(
     manifest_path: Path,
     dataset_root: Path,
     source_manifest_path: Path,
+    *,
+    expected_source_video_count: int | None = 106,
+    expected_split_crop_counts: dict[str, int] | None = None,
 ) -> tuple[list[dict], dict]:
     import torch
 
@@ -85,10 +88,13 @@ def validate_phase4b_manifest(
         row["video_id"].strip(): row
         for row in source_rows
     }
-    if len(source_by_video) != 106:
+    if expected_source_video_count is not None and len(source_by_video) != expected_source_video_count:
         raise ValueError(
-            f"Source manifest must describe 106 videos; found {len(source_by_video)}"
+            f"Source manifest must describe {expected_source_video_count} videos; "
+            f"found {len(source_by_video)}"
         )
+    if len(source_by_video) != len(source_rows):
+        raise ValueError("Source manifest contains duplicate video IDs")
 
     crop_paths: set[str] = set()
     video_splits: dict[str, set[str]] = defaultdict(set)
@@ -175,9 +181,10 @@ def validate_phase4b_manifest(
             f"Source leakage detected: videos={leaked_videos}, groups={leaked_groups}"
         )
 
-    if split_counts != Counter({"train": 152, "validation": 33, "test": 32}):
+    if expected_split_crop_counts is not None and split_counts != Counter(expected_split_crop_counts):
         raise ValueError(
-            f"Unexpected Phase 4B split counts: {dict(split_counts)}"
+            f"Unexpected Phase 4B split counts: {dict(split_counts)}; "
+            f"expected {expected_split_crop_counts}"
         )
 
     for split in ("train", "validation", "test"):
@@ -344,6 +351,12 @@ def train_phase4c(
         manifest_path,
         dataset_root,
         source_manifest_path,
+        expected_source_video_count=106,
+        expected_split_crop_counts={
+            "train": 152,
+            "validation": 33,
+            "test": 32,
+        },
     )
     pretrained_path = locate_pretrained_cache()
     pretrained_state = torch.load(
@@ -695,36 +708,30 @@ def train_phase4c(
 
 
 def main() -> int:
+    backend_dir = Path(__file__).resolve().parents[1]
+    repository_root = backend_dir.parent
     parser = argparse.ArgumentParser(
         description="Train and evaluate a preliminary CPU MobileNetV3-Small face classifier."
     )
     parser.add_argument(
         "--manifest",
         type=Path,
-        default=Path(
-            r"C:\AI-Projects\DeepGuard-AI\data\phase4b_sdfvd_face_dataset\face_crop_manifest.csv"
-        ),
+        required=True,
     )
     parser.add_argument(
         "--dataset-root",
         type=Path,
-        default=Path(
-            r"C:\AI-Projects\DeepGuard-AI\data\phase4b_sdfvd_face_dataset"
-        ),
+        required=True,
     )
     parser.add_argument(
         "--source-manifest",
         type=Path,
-        default=Path(
-            r"C:\DeepGuard-Datasets\SDFVD\metadata\sdfvd_training_manifest_split.csv"
-        ),
+        required=True,
     )
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path(
-            r"C:\AI-Projects\DeepGuard-AI\models\phase4c_mobilenetv3_small"
-        ),
+        default=repository_root / "models" / "phase4c_mobilenetv3_small",
     )
     parser.add_argument("--epochs-head", type=int, default=3)
     parser.add_argument("--epochs-finetune", type=int, default=2)

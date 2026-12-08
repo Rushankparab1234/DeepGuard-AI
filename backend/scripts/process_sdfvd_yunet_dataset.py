@@ -17,6 +17,7 @@ from app.services.face_detection import (
     detect_faces,
     load_yunet,
 )
+from app.config import settings
 
 
 REQUIRED_COLUMNS = {
@@ -609,36 +610,29 @@ def process_dataset(
 
 
 def main() -> None:
+    repository_root = Path(__file__).resolve().parents[2]
     parser = argparse.ArgumentParser(
         description="Process the complete SDFVD source-video set with YuNet."
     )
     parser.add_argument(
         "--manifest",
         type=Path,
-        default=Path(
-            r"C:\DeepGuard-Datasets\SDFVD\metadata\sdfvd_training_manifest_split.csv"
-        ),
+        required=True,
     )
     parser.add_argument(
         "--video-root",
         type=Path,
-        default=Path(
-            r"C:\DeepGuard-Datasets\SDFVD\extracted\SDFVD"
-        ),
+        required=True,
     )
     parser.add_argument(
         "--yunet-model",
         type=Path,
-        default=Path(
-            r"C:\DeepGuard-Datasets\SDFVD\models\yunet\face_detection_yunet_2023mar.onnx"
-        ),
+        default=settings.yunet_model_path,
     )
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path(
-            r"C:\AI-Projects\DeepGuard-AI\data\phase4b_sdfvd_face_dataset"
-        ),
+        default=repository_root / "data" / "phase4b_sdfvd_face_dataset",
     )
     parser.add_argument("--interval-seconds", type=float, default=2.0)
     parser.add_argument("--max-frames-per-video", type=int, default=30)

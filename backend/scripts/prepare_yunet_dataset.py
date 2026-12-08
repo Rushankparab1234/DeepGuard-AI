@@ -11,6 +11,9 @@ from pathlib import Path
 
 import cv2
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from app.config import settings
+
 
 YUNET_MODEL_SHA256 = "8F2383E4DD3CFBB4553EA8718107FC0423210DC964F9F4280604804ED2552FA4"
 
@@ -248,38 +251,39 @@ def build_readiness_report(
 
 
 def main() -> None:
+    repository_root = Path(__file__).resolve().parents[2]
     parser = argparse.ArgumentParser(
         description="Prepare derived YuNet face crops and generate a dataset readiness report."
     )
     parser.add_argument(
         "--training-manifest",
         type=Path,
-        default=Path(r"C:\AI-Projects\DeepGuard-AI\metadata\sdfvd_yunet_training_manifest.csv"),
+        required=True,
     )
     parser.add_argument(
         "--crop-root",
         type=Path,
-        default=Path(r"C:\DeepGuard-Datasets\DeepGuard_YuNet_Crops_V3_78"),
+        required=True,
     )
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path(r"C:\AI-Projects\DeepGuard-AI\data\phase4a_yunet_face_crops"),
+        default=repository_root / "data" / "phase4a_yunet_face_crops",
     )
     parser.add_argument(
         "--frame-status",
         type=Path,
-        default=Path(r"C:\DeepGuard-Datasets\DeepGuard_YuNet_Crops_V3_78\frame_crop_status.csv"),
+        required=True,
     )
     parser.add_argument(
         "--source-video-manifest",
         type=Path,
-        default=Path(r"C:\DeepGuard-Datasets\SDFVD\metadata\sdfvd_training_manifest_split.csv"),
+        required=True,
     )
     parser.add_argument(
         "--yunet-model",
         type=Path,
-        default=Path(r"C:\DeepGuard-Datasets\SDFVD\models\yunet\face_detection_yunet_2023mar.onnx"),
+        default=settings.yunet_model_path,
     )
     parser.add_argument("--crop-size", type=int, default=224)
     args = parser.parse_args()

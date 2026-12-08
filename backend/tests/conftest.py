@@ -5,6 +5,8 @@ import tempfile
 import uuid
 from pathlib import Path
 
+import pytest
+
 
 _TEST_ROOT = Path(tempfile.gettempdir()) / f"deepguard-pytest-{uuid.uuid4().hex}"
 _TEST_ROOT.mkdir(parents=True, exist_ok=False)
@@ -21,6 +23,11 @@ if not _YUNET_SOURCE.is_file():
     raise RuntimeError(f"Required YuNet test artifact is missing: {_YUNET_SOURCE}")
 
 shutil.copy2(_YUNET_SOURCE, _YUNET_TEST_COPY)
+
+@pytest.fixture(scope="session")
+def yunet_model_path() -> Path:
+    """Return the isolated YuNet test artifact."""
+    return _YUNET_TEST_COPY
 
 os.environ["DEEPGUARD_DATABASE_URL"] = (
     f"sqlite:///{(_TEST_ROOT / 'deepguard-test.db').as_posix()}"
