@@ -15,8 +15,12 @@ from app.api.routers.auth import router as auth_router
 from app.api.routers.system import router as system_router
 from app.config import settings
 from app.database import SessionLocal, initialize_db
-from app.models import Analysis, Job
-from app.services.analysis_service import cleanup_temporary_artifacts, process_analysis_job_with_session
+from app.models import Job
+from app.services.analysis_service import (
+    cleanup_temporary_artifacts,
+    process_analysis_job_with_session,
+    recover_expired_jobs,
+)
 
 worker_task: asyncio.Task | None = None
 logger = logging.getLogger(__name__)
@@ -66,29 +70,7 @@ app.include_router(analyses_router)
 
 def recover_interrupted_jobs() -> None:
     with SessionLocal() as db:
-        interrupted_jobs = (
-            db.query(Job)
-            .filter(Job.status.in_(["validating", "processing", "aggregating"]))
-            .all()
-        )
-        for job in interrupted_jobs:
-            analysis = db.query(Analysis).filter(Analysis.id == job.analysis_id).one_or_none()
-            if job.attempts < settings.max_job_attempts:
-                job.status = "queued"
-                job.message = "Requeued after an interrupted worker run"
-                if analysis is not None:
-                    analysis.status = "queued"
-            else:
-                job.status = "failed"
-                job.message = "Maximum attempts reached after worker interruption"
-                if analysis is not None:
-                    analysis.status = "failed"
-                    analysis.result_json = {
-                        "status": "failed",
-                        "failure_reason": job.message,
-                        "detection_status": "not_run",
-                    }
-        db.commit()
+        recover_expired_jobs(db)
 
 
 def startup_event() -> None:
@@ -118,9 +100,10 @@ def discover_next_pending_job_id() -> int | None:
 async def worker_loop(worker_owner: str) -> None:
     while True:
         try:
+            await asyncio.to_thread(recover_interrupted_jobs)
             job_id = await asyncio.to_thread(discover_next_pending_job_id)
         except Exception:
-            logger.exception("Database job discovery failed")
+            logger.exception("Database job recovery or discovery failed")
             await asyncio.sleep(5)
             continue
 

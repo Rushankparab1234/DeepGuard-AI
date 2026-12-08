@@ -41,7 +41,11 @@ def get_current_user(
     user_id = decode_access_token(credentials.credentials)
     if user_id is None:
         raise HTTPException(status_code=401, detail="Invalid token")
-    user = db.query(User).filter(User.id == int(user_id)).one_or_none()
+    try:
+        numeric_user_id = int(user_id)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=401, detail="Invalid token") from None
+    user = db.query(User).filter(User.id == numeric_user_id).one_or_none()
     if user is None:
         raise HTTPException(status_code=401, detail="User not found")
     return user

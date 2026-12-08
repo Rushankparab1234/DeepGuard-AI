@@ -23,56 +23,97 @@ UPLOAD_CHUNK_BYTES = 1024 * 1024
 
 
 def recover_expired_jobs(db: Session, max_attempts: int | None = None) -> int:
-    """Move expired processing leases back to the queue where retries remain."""
+    """Recover abandoned processing leases without overwriting a newer claim."""
     now = datetime.utcnow()
     limit = max_attempts if max_attempts is not None else settings.max_job_attempts
-    expired = (
-        db.query(Job)
-        .filter(
-            Job.status.in_(["validating", "processing", "aggregating"]),
-            Job.lease_expires_at.is_not(None),
-            Job.lease_expires_at <= now,
-        )
-        .all()
-    )
+    expired = db.query(
+        Job.id,
+        Job.analysis_id,
+        Job.attempts,
+        Job.claim_generation,
+    ).filter(
+        Job.status.in_(["validating", "processing", "aggregating"]),
+        (Job.lease_expires_at.is_(None)) | (Job.lease_expires_at <= now),
+    ).all()
     recovered = 0
-    for job in expired:
-        analysis = db.query(Analysis).filter(Analysis.id == job.analysis_id).one_or_none()
-        if job.attempts >= limit:
-            job.status = "failed"
-            job.message = "Maximum attempts reached after lease expiration"
-            job.worker_owner = None
-            job.lease_expires_at = None
-            job.updated_at = now
-            if analysis is not None:
+    for job_id, analysis_id, attempts, generation in expired:
+        exhausted = attempts >= limit
+        message = (
+            "Maximum attempts reached after lease expiration"
+            if exhausted
+            else "Requeued after worker lease expiration"
+        )
+        values = {
+            "status": "failed" if exhausted else "queued",
+            "message": message,
+            "worker_owner": None,
+            "claimed_at": None,
+            "lease_expires_at": None,
+            "heartbeat_at": None,
+            "available_at": None if exhausted else now,
+            "updated_at": now,
+        }
+        with db.no_autoflush:
+            result = db.execute(
+                Job.__table__.update()
+                .where(
+                    Job.id == job_id,
+                    Job.status.in_(["validating", "processing", "aggregating"]),
+                    Job.claim_generation == generation,
+                    (Job.lease_expires_at.is_(None)) | (Job.lease_expires_at <= now),
+                )
+                .values(**values)
+            )
+        if result.rowcount != 1:
+            continue
+        analysis = db.query(Analysis).filter(Analysis.id == analysis_id).one_or_none()
+        if analysis is not None:
+            analysis.updated_at = now
+            if exhausted:
                 analysis.status = "failed"
                 analysis.result_json = {
                     "status": "failed",
-                    "failure_reason": job.message,
+                    "failure_reason": message,
                     "detection_status": "not_run",
                 }
-                analysis.updated_at = now
-        else:
-            job.status = "queued"
-            job.message = "Requeued after worker lease expiration"
-            job.worker_owner = None
-            job.claimed_at = None
-            job.lease_expires_at = None
-            job.heartbeat_at = None
-            job.available_at = now
-            job.updated_at = now
-            if analysis is not None:
+            else:
                 analysis.status = "queued"
-                analysis.updated_at = now
         recovered += 1
     if recovered:
         db.commit()
     return recovered
 
 
-def claim_job(db: Session, job_id: int, worker_owner: str, lease_seconds: int = 300) -> dict | None:
+def _fenced_job_update(
+    db: Session,
+    job_id: int,
+    worker_owner: str,
+    claim_generation: int,
+    values: dict,
+) -> bool:
+    now = datetime.utcnow()
+    with db.no_autoflush:
+        result = db.execute(
+            Job.__table__.update()
+            .where(
+                Job.id == job_id,
+                Job.status.in_(["validating", "processing", "aggregating"]),
+                Job.worker_owner == worker_owner,
+                Job.claim_generation == claim_generation,
+                Job.lease_expires_at > now,
+            )
+            .values(**values)
+        )
+    if result.rowcount != 1:
+        db.rollback()
+        return False
+    return True
+
+
+def claim_job(db: Session, job_id: int, worker_owner: str, lease_seconds: int | None = None) -> dict | None:
     """Atomically claim one queued job and return its fencing token."""
     now = datetime.utcnow()
+    lease_seconds = lease_seconds if lease_seconds is not None else settings.job_lease_seconds
     recover_expired_jobs(db)
     job = db.query(Job).filter(Job.id == job_id).one_or_none()
     if job is None or job.status not in {"queued", "pending"}:
@@ -80,9 +121,34 @@ def claim_job(db: Session, job_id: int, worker_owner: str, lease_seconds: int = 
     if job.available_at is not None and job.available_at > now:
         return None
     if job.attempts >= settings.max_job_attempts:
-        job.status = "failed"
-        job.message = "Maximum attempts reached"
-        job.updated_at = now
+        message = "Maximum attempts reached"
+        result = db.execute(
+            Job.__table__.update()
+            .where(
+                Job.id == job_id,
+                Job.status.in_(["queued", "pending"]),
+                Job.claim_generation == int(job.claim_generation or 0),
+            )
+            .values(
+                status="failed",
+                message=message,
+                worker_owner=None,
+                claimed_at=None,
+                lease_expires_at=None,
+                heartbeat_at=None,
+                updated_at=now,
+            )
+        )
+        if result.rowcount == 1:
+            analysis = db.query(Analysis).filter(Analysis.id == job.analysis_id).one_or_none()
+            if analysis is not None:
+                analysis.status = "failed"
+                analysis.result_json = {
+                    "status": "failed",
+                    "failure_reason": message,
+                    "detection_status": "not_run",
+                }
+                analysis.updated_at = now
         db.commit()
         return None
 
@@ -100,7 +166,7 @@ def claim_job(db: Session, job_id: int, worker_owner: str, lease_seconds: int = 
             attempts=job.attempts + 1,
             worker_owner=worker_owner,
             claimed_at=now,
-            lease_expires_at=datetime.fromtimestamp(time.time() + lease_seconds),
+            lease_expires_at=now + timedelta(seconds=lease_seconds),
             heartbeat_at=now,
             claim_generation=generation,
             available_at=None,
@@ -114,8 +180,15 @@ def claim_job(db: Session, job_id: int, worker_owner: str, lease_seconds: int = 
     return {"generation": generation, "owner": worker_owner}
 
 
-def heartbeat_job(db: Session, job_id: int, worker_owner: str, claim_generation: int, lease_seconds: int = 300) -> bool:
+def heartbeat_job(
+    db: Session,
+    job_id: int,
+    worker_owner: str,
+    claim_generation: int,
+    lease_seconds: int | None = None,
+) -> bool:
     now = datetime.utcnow()
+    lease_seconds = lease_seconds if lease_seconds is not None else settings.job_lease_seconds
     result = db.execute(
         Job.__table__.update()
         .where(
@@ -123,10 +196,11 @@ def heartbeat_job(db: Session, job_id: int, worker_owner: str, claim_generation:
             Job.status.in_(["validating", "processing", "aggregating"]),
             Job.worker_owner == worker_owner,
             Job.claim_generation == claim_generation,
+            Job.lease_expires_at > now,
         )
         .values(
             heartbeat_at=now,
-            lease_expires_at=datetime.fromtimestamp(time.time() + lease_seconds),
+            lease_expires_at=now + timedelta(seconds=lease_seconds),
             updated_at=now,
         )
     )
@@ -135,10 +209,12 @@ def heartbeat_job(db: Session, job_id: int, worker_owner: str, claim_generation:
 
 
 def validate_claim(db: Session, job_id: int, worker_owner: str, claim_generation: int) -> Job | None:
+    now = datetime.utcnow()
     job = db.query(Job).filter(
         Job.id == job_id,
         Job.worker_owner == worker_owner,
         Job.claim_generation == claim_generation,
+        Job.lease_expires_at > now,
     ).one_or_none()
     if job is None or job.status not in {"validating", "processing", "aggregating"}:
         return None
@@ -229,14 +305,40 @@ async def create_analysis_record(db: Session, user: User, title: str, file: Uplo
         raise
 
 
-def _update_status(db: Session, analysis: Analysis, job: Job, status: str, message: str) -> None:
+def _update_status(
+    db: Session,
+    analysis: Analysis,
+    job: Job,
+    status: str,
+    message: str,
+    worker_owner: str,
+    claim_generation: int,
+) -> bool:
     now = datetime.utcnow()
+    values = {
+        "status": status,
+        "message": message[:255],
+        "updated_at": now,
+    }
+    if status in {"completed", "failed"}:
+        values.update(
+            worker_owner=None,
+            claimed_at=None,
+            lease_expires_at=None,
+            heartbeat_at=None,
+        )
+    if not _fenced_job_update(
+        db,
+        job.id,
+        worker_owner,
+        claim_generation,
+        values,
+    ):
+        return False
     analysis.status = status
     analysis.updated_at = now
-    job.status = status
-    job.message = message[:255]
-    job.updated_at = now
     db.commit()
+    return True
 
 
 def _set_failed(
@@ -248,7 +350,9 @@ def _set_failed(
     reason: str,
     preprocessing: dict | None = None,
     validation: dict | None = None,
-) -> None:
+    worker_owner: str,
+    claim_generation: int,
+) -> bool:
     now = datetime.utcnow()
     retryable = (
         status == "failed"
@@ -256,19 +360,46 @@ def _set_failed(
         and job.attempts < settings.max_job_attempts
     )
     if retryable:
-        job.status = "queued"
-        job.message = f"Retry scheduled after processing failure (attempt {job.attempts})"
-        job.worker_owner = None
-        job.claimed_at = None
-        job.lease_expires_at = None
-        job.heartbeat_at = None
-        job.available_at = now + timedelta(seconds=min(60, 5 * (2 ** max(job.attempts - 1, 0))))
+        if not _fenced_job_update(
+            db,
+            job.id,
+            worker_owner,
+            claim_generation,
+            {
+                "status": "queued",
+                "message": f"Retry scheduled after processing failure (attempt {job.attempts})",
+                "worker_owner": None,
+                "claimed_at": None,
+                "lease_expires_at": None,
+                "heartbeat_at": None,
+                "available_at": now + timedelta(
+                    seconds=min(60, 5 * (2 ** max(job.attempts - 1, 0)))
+                ),
+                "updated_at": now,
+            },
+        ):
+            return False
         analysis.status = "queued"
         analysis.result_json = None
         analysis.updated_at = now
-        job.updated_at = now
         db.commit()
-        return
+        return True
+    if not _fenced_job_update(
+        db,
+        job.id,
+        worker_owner,
+        claim_generation,
+        {
+            "status": "failed",
+            "message": reason[:255],
+            "worker_owner": None,
+            "claimed_at": None,
+            "lease_expires_at": None,
+            "heartbeat_at": None,
+            "updated_at": now,
+        },
+    ):
+        return False
     analysis.status = status
     detection_status = (
         "unavailable"
@@ -286,11 +417,9 @@ def _set_failed(
         "preprocessing": preprocessing,
         "failure_reason": reason,
     }
-    analysis.updated_at = datetime.utcnow()
-    job.status = "failed"
-    job.message = reason[:255]
-    job.updated_at = datetime.utcnow()
+    analysis.updated_at = now
     db.commit()
+    return True
 
 
 def process_analysis_job(job_id: int, db: Session, worker_owner: str | None = None) -> None:
@@ -309,7 +438,16 @@ def process_analysis_job(job_id: int, db: Session, worker_owner: str | None = No
 
     validation_metadata = None
     preprocessing_metadata = None
-    _update_status(db, analysis, job, "validating", "Validating media signature and video metadata")
+    if not _update_status(
+        db,
+        analysis,
+        job,
+        "validating",
+        "Validating media signature and video metadata",
+        worker_owner,
+        claim_generation,
+    ):
+        return
     try:
         storage_root = settings.storage_dir.resolve()
         media_path = Path(analysis.file_path).resolve()
@@ -329,7 +467,16 @@ def process_analysis_job(job_id: int, db: Session, worker_owner: str | None = No
             raise MediaValidationError("processing_time_limit", "Analysis exceeded its configured processing-time limit.")
         validation_metadata = validation.to_dict()
         analysis.file_hash = validation.sha256
-        _update_status(db, analysis, job, "processing", "Preprocessing video frames")
+        if not _update_status(
+            db,
+            analysis,
+            job,
+            "processing",
+            "Preprocessing video frames",
+            worker_owner,
+            claim_generation,
+        ):
+            return
 
         temporary_root = settings.storage_dir / ".temporary"
         temporary_root.mkdir(parents=True, exist_ok=True)
@@ -346,7 +493,16 @@ def process_analysis_job(job_id: int, db: Session, worker_owner: str | None = No
             preprocessing_metadata = preprocessing.to_dict()
             if time.monotonic() - job_started_at > settings.max_processing_seconds:
                 raise MediaValidationError("processing_time_limit", "Analysis exceeded its configured processing-time limit.")
-            _update_status(db, analysis, job, "aggregating", "Loading trained detector and analyzing sampled frames")
+            if not _update_status(
+                db,
+                analysis,
+                job,
+                "aggregating",
+                "Loading trained detector and analyzing sampled frames",
+                worker_owner,
+                claim_generation,
+            ):
+                return
             if preprocessing.face_detection == "unavailable":
                 detector_reason = next(
                     (
@@ -364,6 +520,8 @@ def process_analysis_job(job_id: int, db: Session, worker_owner: str | None = No
                     reason=detector_reason,
                     validation=validation_metadata,
                     preprocessing=preprocessing_metadata,
+                    worker_owner=worker_owner,
+                    claim_generation=claim_generation,
                 )
                 return
             if preprocessing.crop_count == 0:
@@ -375,6 +533,8 @@ def process_analysis_job(job_id: int, db: Session, worker_owner: str | None = No
                     reason="No valid face crops were detected, so deepfake classification could not be performed.",
                     validation=validation_metadata,
                     preprocessing=preprocessing_metadata,
+                    worker_owner=worker_owner,
+                    claim_generation=claim_generation,
                 )
                 return
             try:
@@ -388,6 +548,8 @@ def process_analysis_job(job_id: int, db: Session, worker_owner: str | None = No
                     reason=str(exc),
                     validation=validation_metadata,
                     preprocessing=preprocessing_metadata,
+                    worker_owner=worker_owner,
+                    claim_generation=claim_generation,
                 )
                 return
 
@@ -414,7 +576,15 @@ def process_analysis_job(job_id: int, db: Session, worker_owner: str | None = No
                     ),
                 },
             }
-            _update_status(db, analysis, job, "completed", "Analysis completed")
+            _update_status(
+                db,
+                analysis,
+                job,
+                "completed",
+                "Analysis completed",
+                worker_owner,
+                claim_generation,
+            )
     except (MediaValidationError, OSError, ValueError, RuntimeError) as exc:
         logger.info("Analysis job %s failed: %s", job_id, exc)
         _set_failed(
@@ -425,6 +595,8 @@ def process_analysis_job(job_id: int, db: Session, worker_owner: str | None = No
             reason=str(exc),
             validation=validation_metadata,
             preprocessing=preprocessing_metadata,
+            worker_owner=worker_owner,
+            claim_generation=claim_generation,
         )
     except Exception:
         logger.exception("Unexpected error processing analysis job %s", job_id)
@@ -436,6 +608,8 @@ def process_analysis_job(job_id: int, db: Session, worker_owner: str | None = No
             reason="Unexpected processing error; see backend logs.",
             validation=validation_metadata,
             preprocessing=preprocessing_metadata,
+            worker_owner=worker_owner,
+            claim_generation=claim_generation,
         )
 
 

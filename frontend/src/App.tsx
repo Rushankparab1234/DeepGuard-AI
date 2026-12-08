@@ -410,6 +410,20 @@ function App() {
     return { Authorization: `Bearer ${activeToken}` };
   }
 
+  function expireSession() {
+    localStorage.removeItem("deepguard-token");
+    setToken("");
+    setUser(null);
+    setAnalyses([]);
+    setHistoryTotal(0);
+    setHistoryError("");
+    setSelectedAnalysis(null);
+    setSelectedReport(null);
+    setReportError("");
+    setPage("dashboard");
+    setStatusMessage("Your session expired. Please sign in again.");
+  }
+
   async function readError(response: Response, fallback: string) {
     try {
       const payload = await response.json();
@@ -424,9 +438,8 @@ function App() {
   async function loadAccount(activeToken = token) {
     const response = await fetch(`${API_URL}/api/v1/auth/users/me`, { headers: authHeaders(activeToken) });
     if (!response.ok) {
-      localStorage.removeItem("deepguard-token");
-      setToken("");
-      setUser(null);
+      if (response.status === 401) expireSession();
+      else setStatusMessage(await readError(response, "Unable to verify your account."));
       setAuthChecking(false);
       return false;
     }
@@ -435,7 +448,7 @@ function App() {
     return true;
   }
 
-  async function loadAnalyses(activeToken = token, targetPage = 1) {
+  async function loadAnalyses(activeToken = token, targetPage = 1): Promise<boolean> {
     setHistoryLoading(true);
     setHistoryError("");
     try {
@@ -443,17 +456,23 @@ function App() {
         headers: authHeaders(activeToken),
       });
       if (!response.ok) {
+        if (response.status === 401) {
+          expireSession();
+          return false;
+        }
         setHistoryError(await readError(response, "Unable to load analysis history."));
         setAnalyses([]);
-        return;
+        return true;
       }
       const payload = await response.json() as AnalysisList;
       setAnalyses(payload.items || []);
       setHistoryTotal(payload.total);
       setHistoryPage(payload.page);
+      return true;
     } catch {
       setHistoryError("Unable to connect to the DeepGuard API.");
       setAnalyses([]);
+      return true;
     } finally {
       setHistoryLoading(false);
     }
@@ -466,19 +485,29 @@ function App() {
     }
     void loadAccount(token).then((valid) => {
       if (valid) void loadAnalyses(token, 1);
+    }).catch(() => {
+      setAuthChecking(false);
+      setStatusMessage("Unable to connect to the DeepGuard API.");
     });
   }, []);
 
   useEffect(() => {
     if (!authenticated) return;
     if (page === "history") void loadAnalyses(token, historyPage);
-    if (page !== "report") void loadAnalyses(token, 1);
+    else if (page !== "report") void loadAnalyses(token, 1);
   }, [page]);
 
   useEffect(() => {
     if (page !== "report" || !selectedAnalysis || !processingStatuses.includes(selectedAnalysis.status)) return;
-    const timer = window.setTimeout(() => void openReport(selectedAnalysis.id), 2000);
-    return () => window.clearTimeout(timer);
+    let inFlight = false;
+    const timer = window.setInterval(() => {
+      if (inFlight) return;
+      inFlight = true;
+      void openReport(selectedAnalysis.id).finally(() => {
+        inFlight = false;
+      });
+    }, 2000);
+    return () => window.clearInterval(timer);
   }, [page, selectedAnalysis?.id, selectedAnalysis?.status]);
 
   async function handleLogin(event?: FormEvent) {
@@ -496,11 +525,13 @@ function App() {
         return;
       }
       const payload = await response.json() as TokenResponse;
+      setPassword("");
+      const accountVerified = await loadAccount(payload.access_token);
+      if (!accountVerified) return;
       localStorage.setItem("deepguard-token", payload.access_token);
       setToken(payload.access_token);
-      setPassword("");
-      await loadAccount(payload.access_token);
-      await loadAnalyses(payload.access_token, 1);
+      const canContinue = await loadAnalyses(payload.access_token, 1);
+      if (!canContinue) return;
       setPage("dashboard");
     } catch {
       setStatusMessage("Unable to connect to the DeepGuard API.");
@@ -560,6 +591,7 @@ function App() {
             reject(new Error("The server returned an invalid analysis response."));
           }
         } else {
+          if (request.status === 401) expireSession();
           try {
             const payload = JSON.parse(request.responseText);
             reject(new Error(typeof payload.detail === "string" ? payload.detail : "Unable to start analysis."));
@@ -594,7 +626,8 @@ function App() {
       setUploadMessage(`Analysis #${analysis.id} was created successfully.`);
       setSelectedFile(null);
       setTitle("Media analysis");
-      await loadAnalyses(token, 1);
+      const canContinue = await loadAnalyses(token, 1);
+      if (!canContinue) return;
       await openReport(analysis.id);
     } catch (error) {
       setUploadMessage(error instanceof Error ? error.message : "Unable to start analysis.");
@@ -624,6 +657,10 @@ function App() {
     try {
       const detail = await fetch(`${API_URL}/api/v1/analyses/${analysisId}`, { headers: authHeaders() });
       if (!detail.ok) {
+        if (detail.status === 401) {
+          expireSession();
+          return;
+        }
         setReportError(await readError(detail, "Unable to load analysis."));
         setSelectedAnalysis(null);
         return;
@@ -636,6 +673,10 @@ function App() {
         return;
       }
       if (!report.ok) {
+        if (report.status === 401) {
+          expireSession();
+          return;
+        }
         setReportError(await readError(report, "Unable to load report."));
         return;
       }
@@ -655,6 +696,10 @@ function App() {
         headers: authHeaders(),
       });
       if (!response.ok) {
+        if (response.status === 401) {
+          expireSession();
+          return;
+        }
         setHistoryError(await readError(response, "Unable to delete analysis."));
         return;
       }
