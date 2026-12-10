@@ -17,7 +17,7 @@ router = APIRouter(prefix="/api/v1", tags=["analyses"])
 
 @router.post("/analyses", response_model=AnalysisRead, status_code=status.HTTP_201_CREATED)
 async def create_analysis(
-    title: str = Form(default="New analysis"),
+    title: str = Form(default="New analysis", max_length=255),
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),

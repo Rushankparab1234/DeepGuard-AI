@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import hashlib
+import os
 import shutil
 import tempfile
 import time
@@ -238,6 +239,100 @@ def cleanup_temporary_artifacts() -> None:
             shutil.rmtree(artifact)
 
 
+def cleanup_expired_uploads(db: Session) -> int:
+    retention_days = settings.upload_retention_days
+    if retention_days <= 0:
+        return 0
+
+    cutoff = datetime.utcnow() - timedelta(days=retention_days)
+    storage_root = settings.storage_dir.resolve()
+    expired = (
+        db.query(Analysis)
+        .join(Job, Job.analysis_id == Analysis.id)
+        .filter(
+            Analysis.created_at <= cutoff,
+            Analysis.file_path != "",
+            Job.status.in_(["completed", "failed"]),
+        )
+        .all()
+    )
+    cleaned = 0
+    staged_moves: list[tuple[Path, Path]] = []
+
+    def references_same_path(candidate: Path, other: Analysis) -> bool:
+        if not other.file_path:
+            return False
+        if other.file_path == str(candidate):
+            return True
+        try:
+            other_path = Path(other.file_path).resolve()
+            return other_path == candidate
+        except (OSError, RuntimeError):
+            return False
+
+    for analysis in expired:
+        candidate = Path(analysis.file_path)
+        if candidate.is_symlink():
+            continue
+        try:
+            media_path = candidate.resolve()
+        except (OSError, RuntimeError):
+            continue
+        try:
+            media_path.relative_to(storage_root)
+        except ValueError:
+            continue
+
+        shared = (
+            db.query(Analysis)
+            .filter(
+                Analysis.id != analysis.id,
+                Analysis.file_path != "",
+            )
+            .all()
+        )
+        if any(references_same_path(media_path, other) for other in shared):
+            continue
+
+        if media_path.is_file():
+            staged_path = media_path.with_name(
+                f".retention-{uuid.uuid4().hex}.tmp"
+            )
+            try:
+                media_path.rename(staged_path)
+            except OSError:
+                continue
+            staged_moves.append((staged_path, media_path))
+        elif media_path.exists():
+            continue
+        analysis.file_path = ""
+        analysis.updated_at = datetime.utcnow()
+        cleaned += 1
+
+    if cleaned:
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+            for staged_path, original_path in staged_moves:
+                if staged_path.is_file():
+                    try:
+                        staged_path.rename(original_path)
+                    except OSError:
+                        logger.error(
+                            "Could not restore staged upload after database commit failure"
+                        )
+            raise
+        for staged_path, _ in staged_moves:
+            try:
+                staged_path.unlink(missing_ok=True)
+            except OSError:
+                logger.warning(
+                    "Could not remove staged upload after successful retention cleanup"
+                )
+    return cleaned
+
+
 def _safe_display_name(filename: str | None) -> str:
     name = PureWindowsPath((filename or "upload.mp4").replace("/", "\\")).name
     name = "".join(character for character in name if character.isprintable() and character not in '<>:"/\\|?*')
@@ -246,7 +341,9 @@ def _safe_display_name(filename: str | None) -> str:
 
 async def _save_upload(file: UploadFile) -> tuple[Path, str, str]:
     storage_root = settings.storage_dir.resolve()
-    storage_root.mkdir(parents=True, exist_ok=True)
+    storage_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name != "nt":
+        os.chmod(storage_root, 0o700)
     original_name = _safe_display_name(file.filename)
     extension = Path(original_name).suffix.lower()
     if extension not in settings.allowed_extensions:
@@ -255,8 +352,14 @@ async def _save_upload(file: UploadFile) -> tuple[Path, str, str]:
     upload_path = storage_root / f"{uuid.uuid4().hex}{extension}"
     digest = hashlib.sha256()
     size = 0
+    descriptor = None
+    created_upload = False
     try:
-        with upload_path.open("xb") as destination:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        descriptor = os.open(upload_path, flags, 0o600)
+        created_upload = True
+        with os.fdopen(descriptor, "wb") as destination:
+            descriptor = None
             while True:
                 chunk = await file.read(UPLOAD_CHUNK_BYTES)
                 if not chunk:
@@ -271,7 +374,10 @@ async def _save_upload(file: UploadFile) -> tuple[Path, str, str]:
         detect_container(upload_path)
         return upload_path, digest.hexdigest(), original_name
     except Exception:
-        upload_path.unlink(missing_ok=True)
+        if descriptor is not None:
+            os.close(descriptor)
+        if created_upload:
+            upload_path.unlink(missing_ok=True)
         raise
 
 
@@ -585,8 +691,8 @@ def process_analysis_job(job_id: int, db: Session, worker_owner: str | None = No
                 worker_owner,
                 claim_generation,
             )
-    except (MediaValidationError, OSError, ValueError, RuntimeError) as exc:
-        logger.info("Analysis job %s failed: %s", job_id, exc)
+    except MediaValidationError as exc:
+        logger.info("Analysis job %s failed validation (%s)", job_id, exc.code)
         _set_failed(
             db,
             analysis,
@@ -598,8 +704,29 @@ def process_analysis_job(job_id: int, db: Session, worker_owner: str | None = No
             worker_owner=worker_owner,
             claim_generation=claim_generation,
         )
-    except Exception:
-        logger.exception("Unexpected error processing analysis job %s", job_id)
+    except (OSError, ValueError, RuntimeError) as exc:
+        logger.warning(
+            "Analysis job %s failed during processing (%s)",
+            job_id,
+            type(exc).__name__,
+        )
+        _set_failed(
+            db,
+            analysis,
+            job,
+            status="failed",
+            reason="The uploaded media could not be processed.",
+            validation=validation_metadata,
+            preprocessing=preprocessing_metadata,
+            worker_owner=worker_owner,
+            claim_generation=claim_generation,
+        )
+    except Exception as exc:
+        logger.error(
+            "Unexpected error processing analysis job %s (%s)",
+            job_id,
+            type(exc).__name__,
+        )
         _set_failed(
             db,
             analysis,

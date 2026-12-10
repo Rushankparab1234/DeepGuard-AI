@@ -554,8 +554,10 @@ function App() {
         setStatusMessage(await readError(response, "Registration failed."));
         return;
       }
-      setStatusMessage("Account created. Signing you in...");
-      await handleLogin();
+      setStatusMessage(
+        "If registration can be completed, sign in with your credentials. If you already have an account, use your existing credentials.",
+      );
+      setAuthView("login");
     } catch {
       setStatusMessage("Unable to connect to the DeepGuard API.");
     } finally {

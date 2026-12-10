@@ -81,10 +81,10 @@ def preprocess_video(
         if detector is None:
             detector = load_yunet()
         face_detection_status = "configured"
-    except FaceDetectorUnavailableError as exc:
+    except FaceDetectorUnavailableError:
         detector = None
         face_detection_status = "unavailable"
-        errors.append(str(exc))
+        errors.append("YuNet face detector is unavailable.")
 
     started_at = time.monotonic()
     frames: List[SampledFrame] = []

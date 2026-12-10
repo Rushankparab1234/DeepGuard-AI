@@ -94,7 +94,7 @@ def test_register_and_login_and_analysis(tmp_path, monkeypatch):
 
     email = f"demo-{uuid4().hex}@example.com"
     register = client.post("/api/v1/auth/register", json={"email": email, "password": "StrongPass123"})
-    assert register.status_code == 201, register.text
+    assert register.status_code == 200, register.text
     login = client.post("/api/v1/auth/login", json={"email": email, "password": "StrongPass123"})
     assert login.status_code == 200, login.text
     token = login.json()["access_token"]

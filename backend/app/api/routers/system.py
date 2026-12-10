@@ -31,7 +31,10 @@ def readiness_check():
         db = SessionLocal()
         db.execute(text("SELECT 1"))
     except Exception as exc:
-        logger.exception("Database readiness check failed")
+        logger.error(
+            "Database readiness check failed (%s)",
+            type(exc).__name__,
+        )
         raise HTTPException(
             status_code=503,
             detail={
@@ -48,7 +51,10 @@ def readiness_check():
     try:
         model_bundle = ensure_model_ready()
     except ModelUnavailableError as exc:
-        logger.error("Model readiness check failed: %s", exc)
+        logger.error(
+            "Model readiness check failed (%s)",
+            type(exc).__name__,
+        )
         raise HTTPException(
             status_code=503,
             detail={
@@ -60,7 +66,10 @@ def readiness_check():
             },
         ) from exc
     except Exception as exc:
-        logger.exception("Unexpected model readiness failure")
+        logger.error(
+            "Unexpected model readiness failure (%s)",
+            type(exc).__name__,
+        )
         raise HTTPException(
             status_code=503,
             detail={

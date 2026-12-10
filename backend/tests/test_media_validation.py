@@ -1,4 +1,6 @@
 import io
+import os
+import stat
 
 import cv2
 import numpy as np
@@ -87,6 +89,16 @@ def test_validate_video_enforces_duration_and_frame_limits(tmp_path):
     assert frame_error.value.code == "frame_count_limit"
 
 
+def test_validate_video_enforces_pixel_limit(tmp_path, monkeypatch):
+    video_path = create_video(tmp_path / "fixture.mp4")
+    monkeypatch.setattr(settings, "max_video_pixels", 100)
+
+    with pytest.raises(MediaValidationError) as error:
+        validate_video(video_path)
+
+    assert error.value.code == "resolution_limit"
+
+
 @pytest.mark.asyncio
 async def test_upload_saves_with_safe_name_and_rejects_bad_signature(tmp_path, monkeypatch):
     storage_dir = tmp_path / "private"
@@ -101,6 +113,9 @@ async def test_upload_saves_with_safe_name_and_rejects_bad_signature(tmp_path, m
     assert saved_path.name != "fixture.mp4"
     assert display_name == "fixture.mp4"
     assert len(file_hash) == 64
+    if os.name != "nt":
+        assert stat.S_IMODE(saved_path.stat().st_mode) & 0o077 == 0
+        assert stat.S_IMODE(storage_dir.stat().st_mode) & 0o077 == 0
 
     with pytest.raises(MediaValidationError) as error:
         await _save_upload(UploadFile(filename="bad.mp4", file=io.BytesIO(b"not media")))

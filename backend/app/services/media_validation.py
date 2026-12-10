@@ -112,6 +112,11 @@ def validate_video(
 
         if width <= 0 or height <= 0 or not math.isfinite(frame_rate) or frame_rate <= 0:
             raise MediaValidationError("invalid_metadata", "The video has invalid dimensions or frame-rate metadata.")
+        if width * height > settings.max_video_pixels:
+            raise MediaValidationError(
+                "resolution_limit",
+                "The video exceeds the configured resolution limit.",
+            )
         if reported_frame_count > 0:
             duration_seconds = reported_frame_count / frame_rate
             if duration_seconds > max_duration_seconds:
